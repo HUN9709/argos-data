@@ -1,6 +1,6 @@
 # ARGOS · argos-data · 데이터 모듈
 
-보유·미체결·미확인 종목을 우선 감시하고 남은 자리에 선정 후보와 개인 관심 종목을 차례로 배치한다. 시점별 재생에서는 그때 이용할 수 있던 KRX 모의 뉴스, 확정 5분봉과 체결만 사용한다. 입력은 로컬 이벤트이며 증권사 로그인, 실시간 구독, 과거 데이터 다운로드는 수행하지 않는다.
+보유·미체결·미확인 종목을 우선 감시하고 남은 자리에 선정 후보와 개인 관심 종목을 차례로 배치한다. 시점별 재생에서는 그때 이용할 수 있던 KRX 모의 뉴스, 확정 5분봉과 체결만 사용한다. 공시·뉴스·SNS도 같은 기준으로 수집하고 중복 사건을 묶는다. 앱과 단독 예제는 로컬 데이터만 사용한다. 별도 가져오기 도구에서 직접 공개 피드를 지정했을 때만 외부에 접속한다.
 
 ## 단독 실행
 
@@ -22,6 +22,25 @@ python -B -m unittest discover
 | 10:10 | 10:06에 도착한 순번 2로 공백이 채워졌다. | 완료 |
 
 직접 만든 이벤트에는 [입력 규격](DEVELOPMENT.md)을 적용한다. `snapshot`은 매번 원본에서 시점별 결과를 만들므로 보충 후에도 과거 판단을 그대로 재현할 수 있다.
+
+## 공시·뉴스·SNS를 가져와 같은 사건으로 묶기
+
+[가져오기 도구](feed_import.py)는 한 출처가 한 종목만 다루는 입력을 사용한다. 종목과 출처가 명확할 때만 해당 코드를 적는다. 아래 예제는 [가상 공시](examples/disclosure.json), [가상 뉴스](examples/news.rss), [가상 SNS](examples/sns.atom)를 임시 디렉터리에서 재현한다. Python 3.10 이상이 설치된 PowerShell에서 이 모듈의 루트를 기준으로 실행한다.
+
+```powershell
+$out = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+python -B feed_import.py --file examples/disclosure.json --format json --kind disclosure --source "가상 공시" --symbol 005930 --captured 2026-12-17T10:00:00+09:00 --output "$out/d.json"
+python -B feed_import.py --file examples/news.rss --format rss --kind news --source "가상 뉴스" --symbol 005930 --captured 2026-12-17T10:00:00+09:00 --output "$out/n.json"
+python -B feed_import.py --file examples/sns.atom --format atom --kind sns --source "가상 SNS" --symbol 005930 --captured 2026-12-17T10:05:00+09:00 --output "$out/s.json"
+python -B feed_import.py --merge "$out/d.json" "$out/n.json" "$out/s.json" --captured 2026-12-17T10:05:00+09:00 --output "$out/records.json"
+python -B -c "import json, sys, sources; rows = json.load(open(sys.argv[1], encoding='utf-8')); print([len(sources.collect(rows, t)['events'][0]['evidence']) for t in ('2026-12-17T10:00:00+09:00', '2026-12-17T10:05:00+09:00')])" "$out/records.json"
+```
+
+정상 출력은 `[2, 3]`이다. 10시에는 공시와 기사만 보인다. 10시 5분부터 SNS가 추가돼도 모두 한 사건이며 출처별 근거를 따로 따라갈 수 있다. [사건 수집기](sources.py)의 `collect(records, at)`는 판단 시점에 맞춰 매번 다시 계산한다. `--merge`는 원문 배열을 연결하는 단계이므로 늦게 수집된 원문을 미리 합산하지 않는다.
+
+- 파일 대신 `--file -`로 표준입력을 읽을 수 있다. `--format jsonl`은 한 줄에 원문 객체 하나씩 받는다. `--output` 생략 시 표준출력으로 내보내며 기존 출력 파일은 덮어쓰지 않는다.
+- `--file` 대신 `--url`로 공개 HTTPS 피드를 지정하면 직접 한 번 요청한다. 인증 정보, 쿼리, 리다이렉트, 압축 응답은 지원하지 않는다. `--captured`로 네트워크 수집 시각을 변경할 수 없다. 출처별 이용 권한을 확인하고 단일 종목으로 범위가 정해진 피드만 사용한다.
+- 이 모듈은 모델을 호출하거나 주문을 전송하지 않는다. 가상 예제와 모의 응답으로 검증했으며 특정 외부 매체의 실시간 서비스는 시험하지 않았다.
 
 ## 앱에서 사용하는 계약
 

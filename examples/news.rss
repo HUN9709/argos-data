@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>가상 뉴스</title>
+    <item>
+      <guid isPermaLink="false">sample-002</guid>
+      <title>가상 공시 · 생산 계획 변경</title>
+      <pubDate>Thu, 17 Dec 2026 00:59:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

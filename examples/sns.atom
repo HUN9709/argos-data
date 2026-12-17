@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>가상 SNS</title>
+  <entry>
+    <id>urn:argos:sample-003</id>
+    <updated>2026-12-17T01:01:00Z</updated>
+    <title>가상 공시 · 생산 계획 변경</title>
+  </entry>
+</feed>
