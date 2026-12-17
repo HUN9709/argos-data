@@ -35,13 +35,24 @@ def paper_quotes():
     }
 
 
+def plan_soi(held, pending, unknown, candidates, interests, capacity=200):
+    """Reserve slots for all account exposure before candidates and user interests."""
+    if type(capacity) is not int or not 0 <= capacity <= 200:
+        raise ValueError("invalid subscription capacity")
+    required = sorted({stock(code) for group in (held, pending, unknown) for code in group})
+    ranked = (stock(code) for group in (candidates, interests) for code in group)
+    symbols = list(dict.fromkeys([*required, *ranked]))
+    missing = required[capacity:]
+    return dict(active=symbols[:capacity], waiting=symbols[capacity:],
+                missing=missing, blocked=bool(missing))
+
+
 def subscriptions(held, pending, candidates, capacity=200):
-    """Keep all mandatory subscriptions, then take the ranked candidates in order."""
-    mandatory = sorted({stock(s) for group in (held, pending) for s in group})
-    if type(capacity) is not int or not len(mandatory) <= capacity <= 200:
+    """Compatibility API for callers that cannot consume a partial plan."""
+    plan = plan_soi(held, pending, (), candidates, (), capacity)
+    if plan["blocked"]:
         raise ValueError("insufficient capacity for account coverage")
-    names = list(dict.fromkeys(mandatory + [stock(s) for s in candidates]))
-    return names[:capacity], names[capacity:]
+    return plan["active"], plan["waiting"]
 
 
 @dataclass(frozen=True)
