@@ -3,12 +3,19 @@
 import unittest
 
 if __package__:
-    from .market import Request, paper_price, schedule, stock, subscriptions
+    from .market import Request, paper_price, paper_quotes, schedule, stock, subscriptions
 else:
-    from market import Request, paper_price, schedule, stock, subscriptions
+    from market import Request, paper_price, paper_quotes, schedule, stock, subscriptions
 
 
 class MarketTests(unittest.TestCase):
+    def test_quote_universe_matches_order_codes(self):
+        quotes = paper_quotes()
+        self.assertEqual({k: q.price for k, q in quotes.items()}, {"005930": 90000, "000660": 200000})
+        for symbol, quote in quotes.items():
+            self.assertEqual(quote.symbol, symbol)
+            self.assertTrue(quote.name)
+
     def test_instrument_and_venue(self):
         self.assertEqual(stock("A005930"), stock("005930"))
         self.assertEqual(paper_price("A005930", "005930", "KRX", 90000), 90000)

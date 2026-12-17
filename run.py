@@ -4,9 +4,9 @@ import json
 import sys
 
 if __package__:
-    from .market import Request, paper_price, schedule, subscriptions
+    from .market import Request, paper_quotes, schedule, subscriptions
 else:
-    from market import Request, paper_price, schedule, subscriptions
+    from market import Request, paper_quotes, schedule, subscriptions
 
 
 def demo():
@@ -16,7 +16,7 @@ def demo():
         candidates=["005380", "005930", "035420"],
         capacity=3,
     )
-    price = paper_price("005930", "A005930", "KRX", 90000)
+    quotes = paper_quotes()
     requests = [Request("backfill", "ka10080", expires=60) for _ in range(80)]
     slots = schedule(requests)
     missed = slots.count(None)
@@ -26,7 +26,9 @@ def demo():
         "result": {
             "active": active,
             "deferred": deferred,
-            "quote": {"symbol": "005930", "venue": "KRX", "price_krw": price},
+            "quote": {"symbol": "005930", "venue": "KRX", "price_krw": quotes["005930"].price},
+            "quotes": [{"symbol": q.symbol, "name": q.name, "venue": "KRX", "price_krw": q.price}
+                       for q in quotes.values()],
             "requests": {"total": len(slots), "scheduled": len(slots) - missed, "expired": missed},
         },
     }

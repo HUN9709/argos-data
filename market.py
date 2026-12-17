@@ -17,6 +17,24 @@ def paper_price(symbol, quote_symbol, venue, price):
     return price
 
 
+@dataclass(frozen=True)
+class PaperQuote:
+    symbol: str
+    name: str
+    price: int
+
+
+def paper_quotes():
+    """Fixed KRW fixtures owned by the data module, never browser-supplied prices."""
+    return {
+        symbol: PaperQuote(symbol, name, paper_price(symbol, source, "KRX", price))
+        for symbol, source, name, price in (
+            ("005930", "A005930", "삼성전자", 90_000),
+            ("000660", "A000660", "SK하이닉스", 200_000),
+        )
+    }
+
+
 def subscriptions(held, pending, candidates, capacity=200):
     """Keep all mandatory subscriptions, then take the ranked candidates in order."""
     mandatory = sorted({stock(s) for group in (held, pending) for s in group})

@@ -8,6 +8,7 @@
 |---|---|
 | `stock(code)` | ASCII 숫자 6자리 또는 앞에 A가 붙은 코드만 받는다. 앞의 0을 보존한 6자리 문자열을 반환한다. 상품 종류 전체를 판별하지는 않는다. |
 | `paper_price(symbol, quote_symbol, venue, price)` | 정규화한 두 코드가 같고 시장이 KRX이며 가격이 양의 정수일 때만 가격을 반환한다. 시세 시각과 거래 가능 상태는 별도 입력이 필요하다. |
+| `paper_quotes()` | 고정가 모의 종목과 이름을 코드별로 제공한다. 원장에 보유·미체결 내역이 있는 코드를 임의로 제거하지 않는다. |
 | `subscriptions(held, pending, candidates, capacity)` | 보유·미체결의 합집합을 정렬하고 후보를 입력 순으로 붙여 중복을 제거한다. 필수 종목을 모두 담지 못하면 `ValueError`를 발생시킨다. 일부만 구독한 상태에서 거래를 계속하지 않도록 호출자가 중지 사유를 전달해야 한다. |
 | `schedule(requests)` | 동시에 도착한 `Request(kind, tr, expires, latency=1)` 목록을 받는다. 원래 입력 순서대로 시작 초 또는 `None`을 돌려준다. 완료 시각이 만료 시각과 같아도 기한 초과다. |
 
