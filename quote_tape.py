@@ -155,9 +155,9 @@ def replay(subscriptions, events, *, wait_ms=2000, as_of=None, cutoff_seq=None):
     return session.snapshot()
 
 
-def demo(subscriptions, scenario="normal"):
+def demo(subscriptions, scenario="normal", *, momentum=False):
     """Deterministic multi-symbol stream; the gap scenario also includes a late chart correction."""
-    _check(scenario in ("normal", "gap"))
+    _check(scenario in ("normal", "gap") and type(momentum) is bool)
     base = datetime(2026, 12, 18, 9, tzinfo=_KST)
 
     def stamp(seconds, ms=0):
@@ -173,8 +173,11 @@ def demo(subscriptions, scenario="normal"):
         for index, symbol in enumerate(symbols):
             price = 90000 + index * 1000 + n * 100
             lag = (50, 150, 250, 350)[n % 4]
+            # An optional rising-volume control for the two-bar baseline.
+            extra = int(momentum and scenario == "normal" and n >= 4)
             row = dict(kind="tick", symbol=symbol, occurred=stamp(second), collected=stamp(second, lag),
-                       available=stamp(second, lag + 15), price=price, volume=3, cumulative=(n + 1) * 3)
+                       available=stamp(second, lag + 15), price=price, volume=3 + extra,
+                       cumulative=(n + 1) * 3 + extra * (n - 3))
             rows.append(row)
             if scenario == "gap" and second == 80 and not index:
                 rows.append(dict(row, collected=stamp(second, 600), available=stamp(second, 610)))

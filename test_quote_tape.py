@@ -39,6 +39,21 @@ class TapeTests(TestCase):
     def frames(self, *rows, **options):
         return replay(self.plan, normalize(self.plan, rows), **options)
 
+    def test_momentum_control_preserves_legacy_and_gap_recordings(self):
+        subscriptions = plan(symbols=[A, B])
+        for momentum, expected in ((False, [12, 12, 9]), (True, [12, 16, 12])):
+            events = demo(subscriptions, momentum=momentum)
+            result = replay(subscriptions, events)
+            for symbol in (A, B):
+                bars = [d["bar"] for d in result["decisions"] if d["symbol"] == symbol]
+                self.assertEqual([b["volume"] for b in bars], expected)
+                self.assertTrue(all(b["eligible"] for b in bars))
+                self.assertGreater(bars[1]["close"], bars[0]["close"])
+        self.assertEqual(demo(subscriptions, "gap"), demo(subscriptions, "gap", momentum=True))
+        self.assertEqual(demo(subscriptions), demo(subscriptions, momentum=False))
+        with self.assertRaises(ValueError):
+            demo(subscriptions, momentum=1)
+
     def test_invalid_volume_correction_and_price_only_control(self):
         prefix = [control("subscribed", -1), tick(), tick(1, 2)]
         invalid = self.frames(*prefix, tick(1, 2, volume=2, lag=200), tick(300, 3))
