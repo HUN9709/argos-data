@@ -122,6 +122,25 @@ class TapeTests(TestCase):
         self.assertTrue(late["revisions"][0]["after_deadline"])
         self.assertEqual(late["bars"][0]["volume"], 1)
 
+    def test_conflict_between_expiry_and_witness_is_not_a_late_confirmation(self):
+        rows = [control("subscribed", -1), tick(), tick(1, 2), control("clock", 302)]
+        old = self.frames(*rows)
+        result = self.frames(*rows, tick(1, 2, volume=2, lag=302000), tick(304, 3))
+        self.assertEqual(result["decisions"], old["decisions"])
+        self.assertFalse(result["bars"])
+        self.assertEqual(result["quality"][A]["unconfirmed"], 1)
+        self.assertEqual(result["quality"][A]["confirmation"]["count"], 0)
+        self.assertEqual(result["revisions"][0]["reason"], "correction_mismatch")
+        self.assertTrue(result["revisions"][0]["after_deadline"])
+
+    def test_same_millisecond_confirmation_after_clock_is_late_by_sequence(self):
+        result = self.frames(control("subscribed", -1), tick(), control("clock", 302), tick(300, 2, lag=1990))
+        self.assertEqual(result["decisions"][0]["cutoff_seq"], 2)
+        self.assertEqual(result["decisions"][0]["reason"], "unconfirmed")
+        self.assertFalse(result["bars"][0]["eligible"])
+        self.assertEqual(result["quality"][A]["late_rate"], 1)
+        self.assertEqual(result["quality"][A]["confirmation"]["p95_ms"], 2000)
+
     def test_correction_cannot_move_trade_or_reverse_neighbour_order(self):
         rows = [control("subscribed", -1), tick(), tick(2, 2), tick(300, 3), tick(301, 2)]
         events = normalize(self.plan, rows)

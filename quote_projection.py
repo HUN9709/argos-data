@@ -269,8 +269,10 @@ class Projection:
             key = symbol, close
             if key not in self._decisions:
                 self._confirmed.pop(key, None)
-                if reason == "gap" or key not in self._issues:
-                    self._issues[key] = reason
+            # Frozen decisions stay intact. A conflict discovered afterwards
+            # must still disqualify this interval from new late confirmations.
+            if reason == "gap" or key not in self._issues:
+                self._issues[key] = reason
 
     def _revision(self, event, key, reason, affected, bar=None):
         self.revisions.append(dict(symbol=key[0], day=event["day"], occurred=key[1].isoformat(),
@@ -301,7 +303,7 @@ class Projection:
             bar = None
             if reason != "correction":
                 self._quarantine(symbol, affected, reason)
-            elif key in self._confirmed:
+            elif key in self._confirmed and key not in self._issues:
                 bar = day.bar(close, event)
                 if key not in self._decisions:
                     self._confirmed[key] = bar
