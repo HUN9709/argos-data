@@ -1,13 +1,14 @@
 """Six synthetic KRX sessions for offline training and chronological evaluation."""
 from datetime import datetime, timedelta
 from random import Random
+import re
 
 if __package__:
     from .market import stock
-    from .point_in_time import _kst
+    from .point_in_time import _admitted, _boundary, _input_window, _kst
 else:
     from market import stock
-    from point_in_time import _kst
+    from point_in_time import _admitted, _boundary, _input_window, _kst
 
 
 UNIVERSE = {"005930": "삼성전자", "000660": "SK하이닉스", "035420": "NAVER",
@@ -86,6 +87,9 @@ def generate(scenario="normal"):
     sessions = [_session(day, split, prices) for day, split in _SESSIONS]
     if scenario == "gap":
         for session in sessions:
+            # This test requires coverage of the same symbol on every day,
+            # regardless of which sessions will later encounter a gap.
+            session["required"] = ["005930"]
             if session["day"] in _GAPS:
                 lost = session["day"] + "T10:35:00+09:00"
                 for key in ("bars1", "bars5"):
@@ -94,16 +98,20 @@ def generate(scenario="normal"):
     return dict(universe=UNIVERSE.copy(), sessions=sessions)
 
 
-def _window(rows, code, cutoff, interval):
-    wanted = [(cutoff - timedelta(minutes=interval*i)).isoformat() for i in (2, 1, 0)]
+def _window(rows, code, close, interval, cutoff, cutoff_seq):
+    # The input deadline may move. The three expected bar ends never do.
+    wanted = [(close - timedelta(minutes=interval*i)).isoformat() for i in (2, 1, 0)]
     found, ids = {}, {}
     for row in rows:
         end = row.get("occurred")
+        if isinstance(end, str) and "." in end:
+            # A zero fraction denotes the same close as a whole-second stamp.
+            end = re.sub(r"\.0{1,6}(?=\+09:00$)", "", end)
         if (end not in wanted or row.get("confirmed") is False or row.get("market") != "KRX"
                 or row.get("day") != wanted[-1][:10] or row.get("symbol") != code):
             continue
         available = _kst(row["available"])
-        if available > cutoff:
+        if not _admitted(row, available, cutoff, cutoff_seq):
             continue
         collected = _kst(row["collected"])
         if collected > cutoff:
@@ -121,23 +129,34 @@ def _window(rows, code, cutoff, interval):
             raise ValueError
         if end in found and found[end][1] != values:
             raise ValueError
-        arrival = row["available"], row["collected"], row["id"]
+        arrival = available, row.get("ingest_seq", -1), collected, row["id"]
         if end not in found or arrival < found[end][0]:
             found[end] = (arrival, values, row)
     # A raw input may also contain labels or next prices. Expose only known fields.
-    return [{k: found[end][2][k] for k in (*_COMMON, *_OHLCV, "confirmed")}
-            for end in wanted if end in found]
+    result = []
+    for end in wanted:
+        if end in found:
+            row = found[end][2]
+            bar = {k: row[k] for k in (*_COMMON, *_OHLCV, "confirmed")}
+            bar["occurred"] = end
+            if "ingest_seq" in row:
+                bar["ingest_seq"] = row["ingest_seq"]
+            result.append(bar)
+    return result
 
 
-def observe(session, symbol, at):
+def observe(session, symbol, at, *, input_cutoff=None, cutoff_seq=None):
     """Return only the current symbol's confirmed, contemporaneous 1m and 5m windows."""
-    code, cutoff = stock(symbol), _kst(at)
+    code, close = stock(symbol), _kst(at)
+    cutoff = _input_window(close, input_cutoff, cutoff_seq)
     result = dict(symbol=code, at=at, bars=[], minutes=[], ready=False, reason="")
-    if session.get("day") != at[:10] or cutoff.second or cutoff.minute % 5:
+    if input_cutoff is not None or cutoff_seq is not None:
+        result.update(input_cutoff=input_cutoff or at, cutoff_seq=cutoff_seq)
+    if session.get("day") != at[:10] or not _boundary(close):
         return dict(result, reason="같은 거래일의 5분 경계가 아닙니다.")
     try:
-        bars = _window(session["bars5"].get(code, ()), code, cutoff, 5)
-        minutes = _window(session["bars1"].get(code, ()), code, cutoff, 1)
+        bars = _window(session["bars5"].get(code, ()), code, close, 5, cutoff, cutoff_seq)
+        minutes = _window(session["bars1"].get(code, ()), code, close, 1, cutoff, cutoff_seq)
     except (KeyError, TypeError, ValueError, AttributeError):
         return dict(result, reason="확정 봉의 시각·가격·중복 정보를 확인하세요.")
     if len(bars) < 3 or len(minutes) < 3:

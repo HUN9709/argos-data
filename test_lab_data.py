@@ -68,6 +68,7 @@ class MarketTape(unittest.TestCase):
         self.assertEqual(damaged["universe"], self.tape["universe"])
         gaps = []
         for base, gap in zip(self.tape["sessions"], damaged["sessions"]):
+            self.assertEqual(gap["required"], [SYMBOL])
             self.assertEqual(base["ticks"], gap["ticks"])
             for at in base["times"]:
                 for symbol in self.tape["universe"]:
@@ -84,6 +85,27 @@ class MarketTape(unittest.TestCase):
                                 for day in ("2026-12-08", "2026-12-10", "2026-12-11")
                                 for instant in ("10:35", "10:40", "10:45")])
 
+    def test_one_second_latency_at_each_frequency_and_delayed_input_cutoff(self):
+        for keys in (("bars1",), ("bars5",), ("bars1", "bars5")):
+            with self.subTest(delayed=keys):
+                sessions = deepcopy(self.tape["sessions"])
+                ready = {"train": 0, "validation": 0, "test": 0}
+                for session in sessions:
+                    for key in keys:
+                        for bars in session[key].values():
+                            for bar in bars:
+                                stamp = datetime.fromisoformat(bar["occurred"]) + timedelta(seconds=1)
+                                bar["available"] = bar["collected"] = stamp.isoformat()
+                    for at in session["times"]:
+                        cutoff = (datetime.fromisoformat(at) + timedelta(seconds=2)).isoformat()
+                        for symbol in self.tape["universe"]:
+                            self.assertFalse(observe(session, symbol, at)["ready"])
+                            view = observe(session, symbol, at, input_cutoff=cutoff)
+                            ready[session["split"]] += int(view["ready"])
+                            self.assertEqual(view["bars"][-1]["occurred"], at)
+                            self.assertEqual(view["minutes"][-1]["occurred"], at)
+                self.assertEqual(ready, {"train":432, "validation":144, "test":288})
+
 
 class ObservationWindow(unittest.TestCase):
     @classmethod
@@ -98,6 +120,28 @@ class ObservationWindow(unittest.TestCase):
 
     def view(self):
         return observe(self.session, SYMBOL, self.at)
+
+    def test_input_sequence_boundary_excludes_later_conflicting_copy(self):
+        cutoff = self.at.replace("00+09", "00.960+09")
+        latest = self.session["bars5"][SYMBOL][2]
+        latest.update(available=cutoff, ingest_seq=8)
+        self.session["bars5"][SYMBOL].append(dict(latest, ingest_seq=9, volume=0))
+        def view(seq):
+            return observe(self.session, SYMBOL, self.at, input_cutoff=cutoff, cutoff_seq=seq)
+        self.assertFalse(view(7)["ready"])
+        self.assertTrue(view(8)["ready"])
+        self.assertEqual(view(8)["bars"][-1]["ingest_seq"], 8)
+        self.assertFalse(view(9)["ready"])
+        del latest["ingest_seq"]
+        self.assertFalse(view(8)["ready"])
+
+    def test_waiting_does_not_move_one_minute_window(self):
+        cutoff = self.at.replace("10:00", "10:04")
+        view = observe(self.session, SYMBOL, self.at, input_cutoff=cutoff)
+        self.assertEqual(view["minutes"], self.view()["minutes"])
+        self.assertEqual(view["at"], self.at)
+        self.assertEqual(view["input_cutoff"], cutoff)
+        self.assertFalse(observe(self.session, SYMBOL, self.at.replace("00+09", "00.1+09"))["ready"])
 
     def test_three_consecutive_closed_bars_at_each_frequency_and_kst_only(self):
         view = self.view()

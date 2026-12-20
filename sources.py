@@ -5,9 +5,9 @@ import re
 import unicodedata
 
 if __package__:
-    from .point_in_time import _kst
+    from .point_in_time import _admitted, _kst, _sequence
 else:
-    from point_in_time import _kst
+    from point_in_time import _admitted, _kst, _sequence
 
 
 KINDS = ("disclosure", "news", "sns")
@@ -28,7 +28,7 @@ def _auto_id(symbol, day, title):
     return "auto-" + digest
 
 
-def _record(item, cutoff):
+def _record(item, cutoff, cutoff_seq=None):
     if not isinstance(item, dict):
         raise ValueError("원자료 형식 오류")
     # Test visibility before reading IDs or content. A delayed duplicate cannot
@@ -39,7 +39,7 @@ def _record(item, cutoff):
             stamp = _kst(item.get(name))
         except ValueError:
             continue
-        if stamp > cutoff:
+        if stamp > cutoff or (name == "available" and not _admitted(item, stamp, cutoff, cutoff_seq)):
             return None
         clocks.append(stamp)
     if len(clocks) != len(CLOCKS):
@@ -55,8 +55,11 @@ def _record(item, cutoff):
     title = _text(item.get("title"), 512)
     key = (_text(item["event_id"], 128) if "event_id" in item
            else _auto_id(symbol, item["occurred"][:10], title))
-    return dict(id=_text(item.get("id"), 200), kind=kind, source=_text(item.get("source"), 100),
-                symbol=symbol, title=title, event_id=key, **{field: item[field] for field in CLOCKS})
+    row = dict(id=_text(item.get("id"), 200), kind=kind, source=_text(item.get("source"), 100),
+               symbol=symbol, title=title, event_id=key, **{field: item[field] for field in CLOCKS})
+    if "ingest_seq" in item:
+        row["ingest_seq"] = item["ingest_seq"]
+    return row
 
 
 def _reject(record, reason):
@@ -69,19 +72,22 @@ def _reject(record, reason):
 
 
 def _order(row):
-    return tuple(row[k] for k in ("available", "collected", "occurred", "kind", "source", "id"))
+    return (_kst(row["available"]), row.get("ingest_seq", -1),
+            _kst(row["collected"]), _kst(row["occurred"]), row["kind"], row["source"], row["id"])
 
 
-def collect(records, at):
+def collect(records, at, *, cutoff_seq=None):
     """Return one event per story, its distinct source records and reportable exclusions."""
     cutoff = _kst(at)
+    if cutoff_seq is not None:
+        _sequence(cutoff_seq)
     stories, origins = defaultdict(dict), defaultdict(set)
     conflicts = {}
     rejected = []
     counts = Counter()
     for item in records:
         try:
-            row = _record(item, cutoff)
+            row = _record(item, cutoff, cutoff_seq)
         except ValueError as exc:
             rejected.append(_reject(item, str(exc)))
             continue
@@ -89,7 +95,7 @@ def collect(records, at):
             continue
         key = row["event_id"]
         origin = row["kind"], row["source"], row["id"]
-        origins[origin].add((key, row["symbol"], row["title"], row["occurred"]))
+        origins[origin].add((key, row["symbol"], row["title"], _kst(row["occurred"])))
         sources = stories[key]
         if origin not in sources or _order(row) < _order(sources[origin]):
             sources[origin] = row

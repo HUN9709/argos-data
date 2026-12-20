@@ -65,6 +65,36 @@ class TemporalTests(TestCase):
         self.news = event("news", "n1", "09:58:00", title="모의 공시")
         self.now = at("10:00:00")
 
+    def test_separate_input_cutoff_and_fractional_seq_boundary(self):
+        cutoff = at("10:00:00.960")
+        latest = dict(self.bars[1], collected=at("10:00:00.01"), available=cutoff, ingest_seq=12)
+        conflict = dict(latest, volume=0, available=at("10:00:00.960000"), ingest_seq=13)
+        events = [conflict, latest, self.bars[0]]
+        self.assertFalse(snapshot(events, A, self.now)["ready"])
+        def view(seq):
+            return snapshot(events, A, self.now, input_cutoff=cutoff, cutoff_seq=seq)
+        self.assertFalse(view(11)["ready"])
+        self.assertTrue(view(12)["ready"])
+        self.assertEqual(view(12)["bars"][-1], latest)
+        self.assertFalse(view(13)["stream_ok"])
+        events[1].pop("ingest_seq")
+        self.assertFalse(view(12)["ready"])
+
+    def test_input_bounds_and_sequence_are_validated(self):
+        for value in ("09:59:59.999999", "10:05:00", "10:00:00.0000001"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                snapshot(self.bars, A, self.now, input_cutoff=at(value))
+        for value in (-1, False, 0.5, 2**53):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                snapshot(self.bars, A, self.now, cutoff_seq=value)
+
+    def test_fractional_tick_observation_is_not_a_bar_boundary(self):
+        post = tick(1, "10:00:00.000001")
+        s = snapshot(self.bars + [post], A, post["available"])
+        self.assertTrue(s["stream_ok"])
+        self.assertFalse(s["ready"])
+        self.assertEqual(s["ticks"], [post])
+
     def test_delayed_headline_and_partial_bar_never_leak(self):
         supplied = self.bars + [
             dict(self.news, collected=at("10:01:00"), available=at("10:01:00")),

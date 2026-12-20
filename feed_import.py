@@ -21,19 +21,22 @@ KST = timezone(timedelta(hours=9))
 FORMATS = ("json", "jsonl", "rss", "atom")
 
 
-def _time(value, *, rss=False):
+def _time(value, *, rss=False, xml=False):
     if not isinstance(value, str):
         raise ValueError("게시 시각 누락")
     if rss:
         stamp = parsedate_to_datetime(value)
     else:
+        if re.search(r"[.,][0-9]{7}", value):
+            raise ValueError("마이크로초보다 정밀한 시각은 지원하지 않습니다.")
         stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
     if stamp.utcoffset() is None:
         raise ValueError("게시 시각의 시간대 누락")
-    # A fractional publication second is visible on the next whole-second clock.
-    if stamp.microsecond:
-        stamp += timedelta(seconds=1)
-    return stamp.astimezone(KST).isoformat(timespec="seconds")
+    # Preserve the legacy Atom publication rule only. Never round the
+    # collector's reception/availability clocks or a captured JSON event.
+    if xml and stamp.microsecond:
+        stamp = stamp.replace(microsecond=0) + timedelta(seconds=1)
+    return stamp.astimezone(KST).isoformat()
 
 
 def _xml(text, atom):
@@ -57,7 +60,7 @@ def _xml(text, atom):
         if atom:
             # Only the current revision is present. Do not backdate an edited post.
             dates = [item.findtext("{*}published"), item.findtext("{*}updated")]
-            occurred = max(_time(d) for d in dates if d)
+            occurred = max(_time(d, xml=True) for d in dates if d)
             identifier = item.findtext("{*}id")
         else:
             occurred = _time(item.findtext("pubDate"), rss=True)
@@ -105,6 +108,7 @@ def parse(raw, fmt, *, source, kind, symbol, captured, archive=False):
             event.update(occurred=_time(item.get("occurred")), collected=captured, available=captured)
         if not archive:
             event.pop("event_id", None)  # Cross-source identity requires an explicit local mapping.
+            event.pop("ingest_seq", None)  # The publisher cannot assign our local receipt order.
         row = _record(event, datetime.fromisoformat(captured))
         if row is None:
             raise ValueError("수집 시각 이후의 입력")

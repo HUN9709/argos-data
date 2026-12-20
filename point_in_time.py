@@ -5,6 +5,7 @@ late backfill or a conflicting future copy cannot alter a previous decision.
 """
 from datetime import datetime, timedelta
 from itertools import islice
+import re
 
 if __package__:
     from .market import plan_soi, stock
@@ -23,19 +24,45 @@ _FIELDS = {
 
 
 def _kst(value):
-    if not isinstance(value, str) or len(value) != 25 or not value.endswith("+09:00"):
-        raise ValueError("expected ISO timestamp in KST, to the second")
-    stamp = datetime.fromisoformat(value)
-    if stamp.isoformat() != value:
-        raise ValueError("non-canonical timestamp")
-    return stamp
+    # fromisoformat would silently discard precision beyond six decimals.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?\+09:00", value, re.ASCII):
+        raise ValueError("expected ISO timestamp in KST, up to microseconds")
+    return datetime.fromisoformat(value)
+
+
+def _sequence(value):
+    if type(value) is not int or not 0 <= value <= 2**53 - 1:
+        raise ValueError("수신 순번은 0 이상 2^53 미만의 정수여야 합니다.")
+    return value
+
+
+def _input_window(close, input_cutoff, cutoff_seq):
+    cutoff = close if input_cutoff is None else _kst(input_cutoff)
+    if (cutoff.date() != close.date()
+            or not timedelta(0) <= cutoff - close < timedelta(minutes=5)):
+        raise ValueError("입력 마감은 같은 날 봉 마감 이상, 다음 5분 경계 미만이어야 합니다.")
+    if cutoff_seq is not None:
+        _sequence(cutoff_seq)
+    return cutoff
+
+
+def _admitted(row, available, cutoff, cutoff_seq):
+    """Compare availability against the frozen receive boundary, before payload checks."""
+    if available > cutoff:
+        return False
+    if "ingest_seq" in row:
+        _sequence(row["ingest_seq"])
+    if available == cutoff and cutoff_seq is not None:
+        return "ingest_seq" in row and row["ingest_seq"] <= cutoff_seq
+    return True
 
 
 def _boundary(stamp):
-    return stamp.minute % 5 == 0 and stamp.second == 0
+    return stamp.minute % 5 == 0 and stamp.second == 0 and stamp.microsecond == 0
 
 
-def _visible(event, symbol, cutoff):
+def _visible(event, symbol, close, cutoff, cutoff_seq):
     """Select one venue/session. Do not inspect unavailable payloads or IDs."""
     if not isinstance(event, dict):
         raise ValueError("invalid event")
@@ -44,13 +71,13 @@ def _visible(event, symbol, cutoff):
             or event.get("symbol") not in (symbol, "A" + symbol)):
         return None
     available = _kst(event["available"])
-    if available > cutoff:
+    if not _admitted(event, available, cutoff, cutoff_seq):
         return None
     occurred, collected = _kst(event["occurred"]), _kst(event["collected"])
     if occurred > cutoff or collected > cutoff:
         return None
     kind = event["kind"]
-    if kind == "bar" and event.get("confirmed") is False:
+    if kind == "bar" and (occurred > close or event.get("confirmed") is False):
         return None
     if not (occurred.date() == cutoff.date() and occurred <= collected <= available):
         raise ValueError("invalid event times")
@@ -60,7 +87,10 @@ def _visible(event, symbol, cutoff):
     # Pass through only the fields belonging to this source, never future labels.
     row = {k: event[k] for k in (*_COMMON, *_FIELDS[kind])}
     row["symbol"] = symbol
+    if "ingest_seq" in event:
+        row["ingest_seq"] = event["ingest_seq"]
     if kind == "bar":
+        row["occurred"] = occurred.isoformat()
         prices = [row[key] for key in ("open", "close", "high", "low")]
         if (row["confirmed"] is not True or not _boundary(occurred)
                 or any(type(p) is not int or p <= 0 for p in prices)
@@ -78,11 +108,12 @@ def _visible(event, symbol, cutoff):
 
 def _payload(row):
     # Receipt ID, source and two transport clocks are not trade attributes.
-    return tuple(row[k] for k in ("occurred", *_FIELDS[row["kind"]]) if k != "source")
+    return (_kst(row["occurred"]), *(row[k] for k in _FIELDS[row["kind"]] if k != "source"))
 
 
 def _arrival(row):
-    return (row["available"], row["collected"], row.get("source") == "backfill",
+    return (_kst(row["available"]), row.get("ingest_seq", -1), _kst(row["collected"]),
+            row.get("source") == "backfill",
             row["kind"], row["id"], _payload(row))
 
 
@@ -114,14 +145,15 @@ def _gaps(ticks):
         previous = row["seq"]
 
 
-def snapshot(events, symbol, at):
+def snapshot(events, symbol, at, *, input_cutoff=None, cutoff_seq=None):
     """Get the symbol's as-of view. A healthy stream cannot replace a missing bar."""
-    symbol, cutoff = stock(symbol), _kst(at)
+    symbol, close = stock(symbol), _kst(at)
+    cutoff = _input_window(close, input_cutoff, cutoff_seq)
     visible = []
     invalid = False
     for event in events:
         try:
-            row = _visible(event, symbol, cutoff)
+            row = _visible(event, symbol, close, cutoff, cutoff_seq)
         except (KeyError, ValueError, TypeError):
             invalid = True
             continue
@@ -138,16 +170,19 @@ def snapshot(events, symbol, at):
     reason = ""
     if invalid:
         reason = "원자료 형식 또는 수집 시각 오류"
-    elif conflict or any(a["occurred"] > b["occurred"] for a, b in zip(ticks, ticks[1:])):
+    elif conflict or any(_kst(a["occurred"]) > _kst(b["occurred"]) for a, b in zip(ticks, ticks[1:])):
         reason = "중복 원자료 또는 체결 순서 충돌"
     elif gaps:
         reason = "체결 순번 누락 · 과거 데이터 보충 필요"
     stream_ok = not reason
     if stream_ok:
-        if not _boundary(cutoff) or not bars or bars[-1]["occurred"] != at:
+        if not _boundary(close) or not bars or bars[-1]["occurred"] != close.isoformat():
             reason = "최신 5분봉 미확정 또는 지연"
-        elif len(bars) < 2 or bars[-2]["occurred"] != (cutoff - timedelta(minutes=5)).isoformat():
+        elif len(bars) < 2 or bars[-2]["occurred"] != (close - timedelta(minutes=5)).isoformat():
             reason = "직전 5분봉 누락 · 과거 데이터 보충 필요"
-    return dict(bars=bars, ticks=ticks, news=news, ready=not reason,
-                stream_ok=stream_ok, reason=reason,
-                duplicates=duplicates, gaps=gaps, gap_count=gap_count)
+    result = dict(bars=bars, ticks=ticks, news=news, ready=not reason,
+                  stream_ok=stream_ok, reason=reason,
+                  duplicates=duplicates, gaps=gaps, gap_count=gap_count)
+    if input_cutoff is not None or cutoff_seq is not None:
+        result.update(input_cutoff=input_cutoff or at, cutoff_seq=cutoff_seq)
+    return result

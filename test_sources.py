@@ -97,6 +97,32 @@ class Collection(unittest.TestCase):
 
 
 class Import(unittest.TestCase):
+    def test_ingest_order_is_local_and_preserves_receipt_precision(self):
+        received = "2026-12-17T10:00:00.960123+09:00"
+        raw = dict(BASE, collected=received, available=received, ingest_seq=7)
+        raw.pop("kind")
+        raw.pop("source")
+        blob = json.dumps([raw]).encode()
+        saved, = parse(blob, "json", source="공시", kind="news", symbol="005930",
+                       captured=received, archive=True)
+        self.assertEqual(saved["available"], received)
+        self.assertEqual(saved["ingest_seq"], 7)
+        live, = parse(blob, "json", source="공시", kind="news", symbol="005930", captured=received)
+        self.assertNotIn("ingest_seq", live)
+        self.assertEqual(live["collected"], received)
+        self.assertFalse(collect([saved], NOW)["events"])
+        self.assertEqual(collect([live], received, cutoff_seq=7)["events"], [])
+        self.assertEqual(collect([saved], received, cutoff_seq=6)["events"], [])
+        self.assertEqual(collect([saved], received, cutoff_seq=7)["events"][0]["evidence"], [saved])
+
+    def test_earlier_receipt_wins_before_source_and_id_tiebreakers(self):
+        one = dict(BASE, id="B", event_id="e", ingest_seq=1)
+        two = dict(BASE, id="A", event_id="e", ingest_seq=2)
+        event, = collect([two, one], NOW, cutoff_seq=2)["events"]
+        self.assertEqual([e["id"] for e in event["evidence"]], ["B", "A"])
+        with self.assertRaises(ValueError):
+            collect([one], NOW, cutoff_seq=True)
+
     def test_local_jsonl_retains_reception_times_online_clock_is_local(self):
         raw = dict(id="1", title="소식", occurred="2026-12-17T00:30:00Z", event_id="manual",
                    collected="2026-12-17T09:40:00+09:00", available="2026-12-17T09:55:00+09:00")
