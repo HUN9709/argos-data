@@ -1,4 +1,4 @@
-"""One explicit HTTPS request for a public feed. Used only by the import CLI."""
+"""One explicit HTTPS request for a public feed. No redirects, credentials or proxy."""
 from contextlib import closing
 from http.client import HTTPSConnection, HTTPException
 from ipaddress import ip_address, ip_network
@@ -52,12 +52,16 @@ class _Connection(HTTPSConnection):
             self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
 
 
-def fetch(url):
+def fetch(url, *, rss=False):
     """Return bounded raw bytes. Never follow redirects or retry a failed request."""
     try:
         host, path = _target(url)
         with closing(_Connection(host, timeout=TIMEOUT_SECONDS)) as conn:
-            conn.request("GET", path, headers={"Connection": "close", "Accept-Encoding": "identity"})
+            headers = {"Connection": "close", "Accept-Encoding": "identity"}
+            if rss:
+                headers.update({"Accept": "application/rss+xml,application/xml,text/xml",
+                                "User-Agent": "ARGOS/1.0 (RSS reader)"})
+            conn.request("GET", path, headers=headers)
             with conn.getresponse() as response:
                 length = response.getheader("Content-Length")
                 expected = None if length is None else int(length)

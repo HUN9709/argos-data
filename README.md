@@ -84,3 +84,7 @@ python -B -c "import json, sys, sources; rows = json.load(open(sys.argv[1], enco
 | `result.requests` | 요청 건수 `total`, 배정된 건수 `scheduled`, 기한상 배정 불가능한 건수 `expired` |
 
 세부 입력 규칙과 이후 개발 순서는 [개발 지침](DEVELOPMENT.md)에 정리했다.
+
+## F · 공개 제목 수집
+
+[headlines.py](headlines.py)는 합성 예제, [매일경제 증권 RSS](https://www.mk.co.kr/rss/50200011/), [DART 최근공시 RSS](https://dart.fss.or.kr/api/todayRSS.xml)를 한 번에 하나씩 취급한다. 오프라인 예제는 이 디렉터리에서 `python -B -c "import headlines; print(headlines.read('demo')['received'])"`로 실행한다. 반환값은 4다. 공개 피드는 사용자가 요청할 때만 가져온다. 기사 본문과 실제 SNS는 수집하지 않는다.
