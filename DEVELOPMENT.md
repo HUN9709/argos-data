@@ -1,5 +1,53 @@
 # 데이터 모듈 개발 지침
 
+## 5.7.8 · 시세 파일
+
+`depth_codec.py`의 `validate → sample → columns → write` 순서로 처리한다. 입력 단계와 간격을 줄여도 체결 순서는 유지한다. 첫 호가 및 이후 30초마다 전체를 저장하고 중간 레벨 변화는 위치·가격·수량으로 표현한다. `read → restore`로 전체 수신 순번과 레벨 수를 확인한다. 구간별 집계 조각은 판단용 완성 봉에 그대로 쓰지 않는다. `duckdb==2.0.1`의 내장 Parquet을 사용한다.
+
+## 5.7.8 · 국내 모의 체결과 호가잔량
+
+[book_feed.stream](book_feed.py)은 인증된 `KiwoomMock`, 중복 없는 KRX 종목코드 1~20개, 호출자의 중지 신호를 받는다. [기존 모의 시세 연결](kiwoom.py)과 같은 소켓 잠금을 사용하며 0B와 0D를 한 번에 등록한다. 정규장 중 연속 매매 구간에서만 실행하고 마감 10분 전에는 대기 중인 연결도 닫는다. 재시도와 수집 제한 시간은 호출자가 관리한다. 계좌 조회나 주문에는 사용하지 않는다.
+
+- [키움 공식 필드 명세](https://github.com/Kiwoom-Securities/Kiwoom-REST-API/blob/main/kiwoom/_data/kiwoom_api_spec.json#L97845)의 0D에서 매도 가격 41~50, 잔량 61~70을 오름차순으로, 매수 가격 51~60, 잔량 71~80을 내림차순으로 검사한다. 가격은 원, 수량은 주 단위다. 양쪽 모두 최우선부터 최대 열 단계까지 `[가격, 잔량]`을 돌려준다. 끝의 빈 단계는 제외한다. 중간 누락, 한쪽 전체 누락, 매수·매도 역전이나 동일 가격은 오류로 처리한다.
+- 0B의 10은 가격, 15는 체결량과 방향, 13은 누적 거래량이다. 가격의 부호는 제거한다. 체결량의 부호만 `side`에 담아 매수 +1과 매도 -1을 구분한다. 누적량 중복과 공백은 원래 수신 순서대로 남겨 호출자가 확인한다.
+- `ts`는 처리 후 사용 가능한 PC 시각, `exchange_ts`는 거래소 시각이다. 둘 다 UTC 기준 밀리초로 기록한다. 거래소가 보내는 0B의 20, 0D의 21은 초 단위라 PC보다 1초 미만 앞선 경우 두 값을 그대로 보존한다. 시각 누락, 1초 이상 미래 시각, 수신 시계 역행은 거부한다. 재생 순서는 `ts`와 수신 순번으로 결정한다.
+
+## 5.7.5 · 관심 종목과 구독 계획
+
+[theme_catalog.py](theme_catalog.py)는 종목코드를 `KR:005930`, `US:IONQ`처럼 시장별로 구분한다. 로컬 예시 종목표는 제한된 목록이다. 추가 종목은 서버가 확인한 자료에서 받는다. `plan`은 필수 감시, 관찰 중인 실행, 직접 등록, 적용된 테마 순서로 슬롯을 배정하고 중복 사유를 모두 남긴다. 필수 종목이 대기 중이면 상위 앱에서 해당 시장의 연동을 보류한다. 이 계획으로 실제 구독을 열지 않는다. 공급자별 수신과 원자료는 분리한다. 단독 시험은 `python -B -m unittest test_theme_catalog`로 실행한다.
+
+## 5.7.4 출처와 시점
+
+원지수와 업종지수는 지수 단위, 미국 추종 ETF는 USD, [ECB](GLOBAL_INDICES.md) 교차환율은 원/USD다. [키움 모의](KR_INDICES.md)의 연속 요청 간격은 응답을 받은 이후부터 측정한다. 구독 권한이 부족할 때 다른 상품이나 공급자로 자동 전환하지 않는다. 분봉의 날짜와 개장·마감 경계를 거래소 시간대에서 검사한다. 데이터 발생·공개·입수 시각을 분리하고 사후 반입 자료가 과거 관찰의 입력에 들어가지 않게 한다.
+
+## 5.6 미국주식 모의 계좌와 시세 비교
+
+### 시장과 시각
+
+- [sessions.py](sessions.py)의 `identity(market, symbol)`은 시장·종목·통화 순으로 반환한다. `KR`은 숫자 6자리와 KRW, `US`는 영문 대문자 1~5자와 USD를 쓴다. 미국 종목은 `BRK.B`, `BRK-B`처럼 구분자와 대문자 한 자리를 덧붙일 수 있다. `watch(symbols)`는 서로 다른 미국 종목 1~3개를 입력 순서대로 유지한다.
+- `session(day)`에는 뉴욕 거래일을 `YYYY-MM-DD`로 넣는다. 2016~2028년 정규장의 시작 이상·끝 미만인 UTC 경계를 반환한다. 휴장일은 `None`이고 범위 밖이면 거부한다. 현지 09시 30분부터 통상 16시, 조기 폐장일에는 13시까지다. 새 연도와 특별 휴장일은 [NYSE 일정](https://www.nyse.com/trade/hours-calendars)으로 확인한 뒤 반영한다.
+- `market_state(now)`에는 시간대가 있는 시각을 넣는다. 뉴욕 현지 날짜·개장 상태와 이미 마감한 최근 거래일을 별도로 돌려준다. 미국 장중 한국 날짜가 바뀌어도 거래일은 유지한다. 지원 연도 밖에서는 마감일을 빈 문자열로 둔다.
+
+### 조회 전용 어댑터
+
+[KiwoomUS](kiwoom_us.py)와 [AlpacaUS](alpaca_us.py)는 각각 `(key, secret, *, guard)`로 생성한다. `guard()`는 현재 연결을 허용할 때만 `True`를 반환한다. 외부 요청 전후에 허용이 취소되거나 검사에서 예외가 나면 중단한다. 호출자는 `ProviderError.code`로 오류를 구분한다. 키, 공급자 원문과 전체 계좌번호를 화면이나 로그에 전달하지 않는다. 설치 명령과 오프라인 실행 예제는 [README](README.md)에 있다.
+
+| 호출 | 반환 및 사용 규칙 |
+|---|---|
+| `account(expected_suffix=...)` | 등록한 끝 네 자리를 먼저 대조한다. 불일치하면 보유 종목을 조회하지 않는다. 반환값은 `account`, `currency`, `cash`, `available`, `equity`, `positions`다. 계좌번호 가림과 해시 처리는 상위 앱이 맡고 미확인 금액은 `None`으로 유지한다. |
+| `bars(symbol, day)` | 해당 거래일에 마감한 1분봉을 조회한다. `at`은 UTC **시작 시각**이다. 가격은 십진 문자열이며 거래량은 정수다. 키움 자료에도 반드시 아래 정규화를 적용해 휴장·조기 폐장 구간을 제외한다. |
+| `stream(symbols, seconds, emit)` | 공통 관찰 예시는 60초다. 콜백은 `kind`, `symbol`, `at`과 체결의 `price`·`size` 또는 호가의 `bid`·`ask`를 받는다. 키움 FE의 호가는 체결 시점 값이며 Alpaca의 체결·호가는 별도 채널이다. 구독 승인과 데이터 수신을 별도로 확인한다. |
+
+키움은 [공식 REST API 명세](https://github.com/Kiwoom-Securities/Kiwoom-REST-API)를 따르며 `mockapi.kiwoom.com`만 사용한다. 종목의 거래소를 먼저 조회하고 `usa06011`로 분봉을 수집한다. 같은 조회 코드는 인스턴스별로 1.05초 이상 간격을 두고 연속 조회를 20페이지로 제한한다.
+
+Alpaca는 [계좌](https://docs.alpaca.markets/us/reference/getaccount-1)·[보유 종목](https://docs.alpaca.markets/us/reference/getallopenpositions)·[거래일](https://docs.alpaca.markets/us/reference/legacycalendar)을 `paper-api.alpaca.markets`에서 조회한다. [분봉](https://docs.alpaca.markets/us/reference/stockbarsingle-1)은 `data.alpaca.markets`의 IEX 원시 가격, [실시간 시세](https://docs.alpaca.markets/us/docs/real-time-stock-pricing-data)는 `stream.data.alpaca.markets/v2/iex`를 사용한다. 모듈은 REST 요청 사이에 0.35초 이상 간격을 두고 분봉을 16페이지, 실시간 연결을 한 번에 1개·최대 60초로 제한한다. 단일 거래소의 거래량과 가격을 미국 시장 전체 값으로 해석하지 않는다.
+
+### 두 공급자 비교
+
+먼저 공급자별로 `normalize(provider, symbol, day, rows)`를 호출한다. 공급자는 `kiwoom` 또는 `alpaca`다. UTC 정각 분 단위로 정렬하고 같은 시점의 같은 행은 한 번만 남긴다. 동일 시점의 값이 다르거나 시장·종목·통화·거래일·공급자가 섞이면 거부한다. `summary(bars)`의 누락 수는 정규장 전체 예상 분 수에서 수집한 분 수를 뺀 값이므로 장중에는 아직 오지 않은 분도 포함한다.
+
+`compare(kiwoom_bars, alpaca_bars)`는 같은 거래일·종목에서 두 공급자에 모두 있는 분만 사용한다. 마지막 공통 분의 종가 차이는 `(Alpaca 종가 / 키움 종가 - 1) × 10000`bp이며 거래량 차이는 공통 분마다 Alpaca에서 키움을 뺀 합이다. 공통 분이 없으면 `None`이다. 두 시계열의 빈 분을 서로 채우지 않는다.
+
 ## 5.2.1 수집 기록과 재생
 
 [quote_tape.py](quote_tape.py)에서 `plan(held, pending, unknown, risk, symbols, capacity)`은 필수 감시 목록을 우선 배정한다. 먼저 보유·미체결·미확인·위험 감시 종목을 합쳐 코드순으로 정렬한다. 이어 관심 종목을 요청 순으로 채운다. 중복되는 사유는 모두 남긴다. 한도를 초과한 필수 종목이 하나라도 있으면 `blocked`가 참이 되고 그 세션의 신규 판단용 봉이 잠긴다.

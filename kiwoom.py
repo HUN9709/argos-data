@@ -31,6 +31,9 @@ _MESSAGES = {
     "subscription": "키움 모의 실시간 구독 상태와 중복 접속 여부를 확인하세요.",
     "renew": "접근 토큰 갱신을 위해 모의 시세를 다시 연결하세요.",
     "symbol": "구독할 국내주식 6자리 종목코드와 수량을 확인하세요.",
+    "timestamp": "호가와 체결의 거래소 시각 또는 PC 수신 시각을 확인하세요.",
+    "depth": "호가의 정렬, 잔량과 양쪽 가격을 확인하세요.",
+    "closed": "국내 정규장 연속 매매 시간에만 호가를 수집할 수 있습니다.",
 }
 _RATES = {"1700", "1701", "1702"}
 _PROVIDER = _RATES | {
@@ -312,6 +315,10 @@ class KiwoomMock:
 
     def stream(self, symbols, stop):
         """One mock connection. The owner records gaps and explicitly resubscribes on errors."""
+        yield from self._stream_quotes(symbols, stop)
+
+    def _stream_quotes(self, symbols, stop, *, depth_parser=None):
+        """Both quote modes share the same guarded transport, token and single socket."""
         if (not isinstance(symbols, (tuple, list)) or not 1 <= len(symbols) <= 200
                 or not all(_valid_symbol(s) for s in symbols) or len(set(symbols)) != len(symbols)):
             raise KiwoomError("symbol")
@@ -327,7 +334,7 @@ class KiwoomMock:
             if stop.is_set():
                 return
             with _socket() as ws:
-                yield from self._read(ws, tuple(symbols), stop, token, expiry)
+                yield from self._read(ws, tuple(symbols), stop, token, expiry, depth_parser=depth_parser)
         except KiwoomError as error:
             if error.code == "auth":
                 with self._rest:
@@ -343,7 +350,7 @@ class KiwoomMock:
         finally:
             self._stream.release()
 
-    def _read(self, ws, symbols, stop, token, expiry):
+    def _read(self, ws, symbols, stop, token, expiry, *, depth_parser=None):
         if stop.is_set():
             return
         phase = "LOGIN"
@@ -370,15 +377,17 @@ class KiwoomMock:
             elif name == "LOGIN":
                 _success(frame, "auth")
                 phase = "REG"
+                kinds = ["0B"] if depth_parser is None else ["0B", "0D"]
                 ws.send(json.dumps(dict(trnm=phase, grp_no="1", refresh="0",
-                                        data=[dict(item=symbols, type=["0B"])])))
+                                        data=[dict(item=symbols, type=kinds)])))
                 deadline = time.monotonic() + _TIMEOUT
             elif name == "REG":
                 _success(frame, "subscription")
                 phase = "REAL"
                 yield dict(kind="subscribed", collected=_iso(collected))
             else:
-                for tick in _ticks(frame, symbols, collected):
+                parse = _ticks if depth_parser is None else depth_parser
+                for tick in parse(frame, symbols, collected):
                     if stop.is_set():
                         return
                     yield tick
