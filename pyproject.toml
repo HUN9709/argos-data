@@ -1,0 +1,5 @@
+[project]
+name = "argos-data"
+dynamic = ["version"]
+requires-python = ">=3.11,<3.14"
+dependencies = ["tzdata==2025.2", "websockets==15.0.1", "duckdb==2.0.1"]

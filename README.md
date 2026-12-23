@@ -1,5 +1,13 @@
 # ARGOS · argos-data · 데이터 모듈
 
+## Python 환경
+
+[기준 버전](.python-version)은 Windows x64 CPython 3.13.9이며 [지원 범위](pyproject.toml)는 3.11~3.13이다. 저장소 루트에서 PowerShell 7으로 `.\setup.ps1`을 실행하면 [기본 의존성](requirements.txt)을 새 `.venv`에 설치하고 검사한다. 다른 인터프리터는 `-PythonExe D:\Python313\python.exe`로 지정한다. 기존 경로는 변경하지 않는다. 별도 경로는 `-Environment D:\venvs\argos-data`, 오프라인 휠 폴더는 `-Wheelhouse D:\wheels`로 선택한다.
+
+스크립트를 실행할 수 없다면 `py -3.13 -m venv .venv` 후 `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`를 실행한다. 아래 예시의 `python` 자리에 가상환경의 `.\.venv\Scripts\python.exe`를 사용한다.
+
+## 모듈 개요
+
 보유·미체결·미확인·위험 감시 종목을 우선 감시하고 남은 자리에 선정 후보와 개인 관심 종목을 차례로 배치한다. 시점별 재생에서는 그때 이용할 수 있던 KRX 뉴스, 확정 5분봉과 체결만 사용한다. 공시·뉴스·SNS도 같은 기준으로 수집하고 중복 사건을 묶는다. 단독 예제는 로컬 데이터만 사용한다. 외부 연결은 공개 피드, [국내 키움 모의](KIWOOM.md), 미국주식 모의 조회로 구분한다.
 
 ## 5.7.8 모의 체결·호가와 저장
@@ -23,10 +31,10 @@
 
 ### 소스 설치와 오프라인 확인
 
-Python 3.11 이상을 사용하며 Windows에서는 3.13을 권장한다. 모듈 폴더에서 필요한 패키지를 한 번 설치한 뒤 예제와 시험을 실행한다. `tzdata`는 시간대 데이터, `websockets`는 실시간 연결에 쓰인다.
+Python 3.11~3.13을 사용하며 Windows에서는 3.13을 권장한다. 모듈 폴더에서 필요한 패키지를 한 번 설치한 뒤 예제와 시험을 실행한다. `tzdata`는 시간대 데이터, `websockets`는 실시간 연결에 쓰인다.
 
 ```powershell
-python -m pip install tzdata websockets==15.0.1
+python -m pip install -r requirements.txt
 python -B -c "import sessions as s; print(s.identity('KR','005930'), s.identity('US','AAPL')); print([t.isoformat() for t in s.session('2026-11-27')])"
 python -B -m unittest test_sessions test_kiwoom_us test_alpaca_us -v
 ```
@@ -84,7 +92,7 @@ python -B -m unittest test_lab_data -v
 
 ## 공시·뉴스·SNS를 가져와 같은 사건으로 묶기
 
-[가져오기 도구](feed_import.py)는 한 출처가 한 종목만 다루는 입력을 사용한다. 종목과 출처가 명확할 때만 해당 코드를 적는다. 아래 예제는 [가상 공시](examples/disclosure.json), [가상 뉴스](examples/news.rss), [가상 SNS](examples/sns.atom)를 임시 디렉터리에서 재현한다. Python 3.10 이상이 설치된 PowerShell에서 이 모듈의 루트를 기준으로 실행한다.
+[가져오기 도구](feed_import.py)는 한 출처가 한 종목만 다루는 입력을 사용한다. 종목과 출처가 명확할 때만 해당 코드를 적는다. 아래 예제는 [가상 공시](examples/disclosure.json), [가상 뉴스](examples/news.rss), [가상 SNS](examples/sns.atom)를 임시 디렉터리에서 재현한다. [가상환경을 준비한](#python-환경) PowerShell에서 이 모듈의 루트를 기준으로 실행한다.
 
 ```powershell
 $out = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
